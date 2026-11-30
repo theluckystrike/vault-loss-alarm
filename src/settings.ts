@@ -1,5 +1,5 @@
-import { normalizePath, PluginSettingTab, type SettingDefinitionItem } from 'obsidian';
-import { sponsorsSettingItems } from './license/github-obsidian';
+import { normalizePath, PluginSettingTab, type SettingDefinitionItem, type Setting } from 'obsidian';
+import { sponsorsSettingItems, proNoticeKind, renderProValueCard } from './license/github-obsidian';
 import { PRO_UI, isPro, proLabel } from './pro';
 import type VaultLossAlarmPlugin from './main';
 import type { FolderRule } from './engine';
@@ -57,7 +57,7 @@ export class VaultLossAlarmSettingTab extends PluginSettingTab {
                     text.inputEl.setCustomValidity('Use folder | file count | bytes.');
                     text.inputEl.reportValidity();
                 } })); } },
-            ...(this.plugin.pro ? sponsorsSettingItems(this.plugin.pro, PRO_UI) : []),
+            { name: 'Pro catalog value', visible: () => !this.plugin.pro || proNoticeKind(this.plugin.pro) === 'pitch', render: (setting: Setting) => { setting.settingEl.empty(); renderProValueCard(setting.settingEl, { pluginId: 'vault-loss-alarm', surface: 'settings', detail: PRO_UI.proSummary }); } }, ...(this.plugin.pro ? sponsorsSettingItems(this.plugin.pro, PRO_UI) : []),
         ];
     }
 }
