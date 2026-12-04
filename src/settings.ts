@@ -59,7 +59,7 @@ export class VaultLossAlarmSettingTab extends PluginSettingTab {
                     text.inputEl.setCustomValidity('Use folder | file count | bytes.');
                     text.inputEl.reportValidity();
                 } })); } },
-            { name: 'Pro catalog value', visible: () => !this.plugin.pro || proNoticeKind(this.plugin.pro) === 'pitch', render: (setting: Setting) => { setting.settingEl.empty(); renderProValueCard(setting.settingEl, { pluginId: 'vault-loss-alarm', surface: 'settings', detail: PRO_UI.proSummary }); } }, ...(this.plugin.pro ? sponsorsSettingItems(this.plugin.pro, PRO_UI) : []),
+            { name: 'Pro catalog value', visible: () => !this.plugin.pro || proNoticeKind(this.plugin.pro) === 'pitch', render: (setting: Setting) => { setting.settingEl.empty(); renderProValueCard(setting.settingEl, { pluginId: 'vault-loss-alarm', surface: 'settings', detail: PRO_UI.proSummary, proFeatures: ['Keep 30 days of dated vault manifests and compare any two saved timestamps', 'Set tighter missing-file and byte thresholds on specific high-value folders', 'Generate Markdown restore checklist notes with missing paths and last known sizes'] }); } }, ...(this.plugin.pro ? sponsorsSettingItems(this.plugin.pro, PRO_UI) : []),
         ];
     }
 }
