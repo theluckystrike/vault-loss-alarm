@@ -4,7 +4,7 @@ import type { SponsorsManager } from '../src/license/index';
 import VaultLossAlarmPlugin, { DELETE_REFRESH_MS, SAVE_MS, SETTLE_MS } from '../src/main';
 import { DEFAULT_SETTINGS, normalizeSettings, parseFolderRules } from '../src/settings';
 import { bindPro, isPro, onProChange, resetPro, SPONSORS } from '../src/pro';
-import { historyKeep, snapshot } from '../src/engine';
+import { compare, historyKeep, historyWithin, movePaths, parseManifest, reachesThreshold, rolling, shouldAlarm, snapshot } from '../src/engine';
 import manifest from '../manifest.json';
 import { GROWTH_LIMIT, growthAsync } from './growth';
 afterEach(() => { resetPro(); vi.useRealTimers(); });
@@ -273,5 +273,57 @@ describe('audit defects', () => {
         await vi.advanceTimersByTimeAsync(DELETE_REFRESH_MS);
         expect(show).toHaveBeenCalledOnce();
         expect(plugin.baseline?.held).toBeUndefined();
+    });
+});
+describe('defensive edge cases', () => {
+    it('parseManifest accepts UTF-8 BOM and rejects non-string input', () => {
+        const raw = JSON.stringify(snapshot([{ path: 'Notes/a.md', size: 42, mtime: 100 }], 200));
+        expect(parseManifest(`\uFEFF${raw}`)?.files).toEqual([{ path: 'Notes/a.md', size: 42, mtime: 100 }]);
+        expect(parseManifest(null as never)).toBeNull();
+    });
+    it('reachesThreshold and shouldAlarm handle NaN values and Windows folder paths', () => {
+        const missing = [{ path: 'Work/Sub/a.md', size: 500, mtime: 1 }, { path: 'Work/Sub/b.md', size: Number.NaN, mtime: 1 }];
+        expect(reachesThreshold(missing, { files: Number.NaN, bytes: Number.NaN })).toBe(false);
+        expect(reachesThreshold(missing, { files: 10, bytes: 500 })).toBe(true);
+        const report = compare(missing, []);
+        expect(shouldAlarm(report, { files: 10, bytes: 1000000 }, [{ folder: 'Work\\Sub\\', files: 2, bytes: 1000000 }])).toBe(true);
+        expect(shouldAlarm(report, { files: 10, bytes: 1000000 }, [{ folder: '', files: 1, bytes: 1 }])).toBe(false);
+    });
+    it('movePaths normalizes Windows paths and ignores empty or identical renames', () => {
+        const files = [{ path: 'Old/Sub/a.md', size: 10, mtime: 1 }];
+        expect(movePaths(files, 'Old\\Sub\\', 'New\\Sub\\')).toEqual([{ path: 'New/Sub/a.md', size: 10, mtime: 1 }]);
+        expect(movePaths(files, '', 'New')).toEqual(files);
+        expect(movePaths(files, 'Old', 'Old')).toEqual(files);
+    });
+    it('rolling and historyWithin ignore NaN timestamps', () => {
+        expect(rolling([{ path: 'a.md', size: 1, mtime: 1, at: 1000 }], Number.NaN)).toEqual([]);
+        expect(rolling([{ path: 'a.md', size: 1, mtime: 1, at: Number.NaN }], 1000)).toEqual([]);
+        expect(historyWithin([1000, Number.NaN], Number.NaN)).toEqual([]);
+    });
+    it('parseFolderRules handles CRLF, UTF-8 BOM, Windows backslashes, and rejects root-only paths', () => {
+        expect(parseFolderRules('\uFEFFWork\\Sub | 2 | 500\r\nNotes | 3 | 1000\r\n')).toEqual([
+            { folder: 'Work/Sub', files: 2, bytes: 500 },
+            { folder: 'Notes', files: 3, bytes: 1000 },
+        ]);
+        expect(parseFolderRules(null as never)).toEqual([]);
+        expect(() => parseFolderRules('/ | 1 | 100')).toThrow();
+        expect(() => parseFolderRules('. | 1 | 100')).toThrow();
+    });
+    it('historyDates parses Windows backslash paths from adapter list', async () => {
+        enablePro();
+        const { plugin, app, store } = fixture();
+        const dir = plugin.path('history');
+        store.set(dir, '');
+        app.vault.adapter.list = vi.fn(async () => ({ files: [`${dir}\\1700000000000.json`, `${dir}/1700000005000.json`], folders: [] }));
+        expect(await plugin.historyDates()).toEqual([1700000000000, 1700000005000]);
+    });
+    it('onunload clears modal references and blocks new modals', async () => {
+        enablePro();
+        const { plugin } = fixture();
+        plugin.onunload();
+        plugin.showReport(compare([], []));
+        expect(plugin.alarm).toBeNull();
+        await plugin.openHistory();
+        expect(isPro()).toBe(false);
     });
 });

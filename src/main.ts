@@ -25,9 +25,15 @@ export default class VaultLossAlarmPlugin extends Plugin {
     private deleteTimer = 0;
     private deletePending = false;
     path(name: string): string { return normalizePath(`${this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`}/${name}`); }
-    capture(now = Date.now()): Manifest { return snapshot(this.app.vault.getFiles().map((f) => ({ path: f.path, size: f.stat.size, mtime: f.stat.mtime })), now); }
+    capture(now = Date.now()): Manifest {
+        return snapshot(this.app.vault.getFiles().map((f) => ({
+            path: f.path,
+            size: Number.isFinite(f.stat?.size) && f.stat.size >= 0 ? f.stat.size : 0,
+            mtime: Number.isFinite(f.stat?.mtime) ? f.stat.mtime : 0,
+        })), now);
+    }
     private serial<T>(job: () => Promise<T>): Promise<T> { const next = this.queue.then(job); this.queue = next.catch(() => undefined); return next; }
-    private run(job: Promise<unknown>): void { void job.catch(() => new Notice('Vault loss alarm could not save or read its local files. Check the plugin folder.')); }
+    private run(job: Promise<unknown>): void { void job.catch(() => { if (!this.stopped) new Notice('Vault loss alarm could not save or read its local files. Check the plugin folder.'); }); }
     async onload(): Promise<void> {
         // First: "What's new" reads its state before the settings load (packages/hello). It does not wait.
         setupHello(this, WHATS_NEW);
@@ -171,6 +177,8 @@ export default class VaultLossAlarmPlugin extends Plugin {
         }));
     }
     showReport(report: Report, reason = 'Compared with the saved baseline'): void {
+        if (this.stopped)
+            return;
         this.alarm?.close();
         this.alarm = new LossModal(this, report, reason);
         this.alarm.open();
@@ -200,7 +208,7 @@ export default class VaultLossAlarmPlugin extends Plugin {
         const adapter = this.app.vault.adapter;
         if (!await adapter.exists(dir))
             return [];
-        return (await adapter.list(dir)).files.map((p) => /\/(\d+)\.json$/.exec(p)?.[1]).filter((p): p is string => !!p).map(Number).sort((a, b) => a - b);
+        return (await adapter.list(dir)).files.map((p) => /(?:^|[\\/])(\d+)\.json$/.exec(p)?.[1]).filter((p): p is string => !!p).map(Number).sort((a, b) => a - b);
     }
     async diffDates(before: number, after: number): Promise<Report | null> {
         if (!this.requirePro())
@@ -213,9 +221,11 @@ export default class VaultLossAlarmPlugin extends Plugin {
         return compare(a.files, b.files);
     }
     async openHistory(): Promise<void> {
-        if (!this.requirePro())
+        if (this.stopped || !this.requirePro())
             return;
         const dates = historyWithin(await this.historyDates(), Date.now());
+        if (this.stopped)
+            return;
         this.historyModal?.close();
         this.historyModal = new HistoryModal(this, dates);
         this.historyModal.open();
@@ -240,10 +250,16 @@ export default class VaultLossAlarmPlugin extends Plugin {
     onunload(): void {
         this.stopped = true;
         window.clearTimeout(this.deleteTimer);
+        this.deleteTimer = 0;
+        this.deletePending = false;
         if (this.baseline)
             this.run(this.saveCurrent());
         this.alarm?.close();
+        this.alarm = null;
         this.historyModal?.close();
+        this.historyModal = null;
+        this.tab = null;
+        this.pro = null;
         resetPro();
     }
 }

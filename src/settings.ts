@@ -18,11 +18,13 @@ export function normalizeSettings(saved: Partial<VaultLossAlarmSettings> | null 
     return { fileThreshold: positive(saved?.fileThreshold, 5), byteThreshold: positive(saved?.byteThreshold, 1000000), deleteThreshold: positive(saved?.deleteThreshold, 20), folderRules: typeof saved?.folderRules === 'string' ? saved.folderRules : '' };
 }
 export function parseFolderRules(text: string): FolderRule[] {
+    if (typeof text !== 'string')
+        return [];
     const rules: FolderRule[] = [];
-    for (const row of text.split('\n').filter((r) => r.trim())) {
+    for (const row of text.replace(/^\uFEFF/, '').split(/\r?\n/).filter((r) => r.trim())) {
         const [raw, count, bytes, extra] = row.split('|');
-        const folder = normalizePath(raw?.trim() ?? '');
-        if (!folder || folder.split('/').includes('..') || extra !== undefined || !Number.isInteger(Number(count)) || Number(count) < 1 || !Number.isInteger(Number(bytes)) || Number(bytes) < 1)
+        const folder = normalizePath((raw ?? '').trim().replace(/\\/g, '/'));
+        if (!folder || folder === '/' || folder === '.' || folder.split('/').includes('..') || extra !== undefined || !Number.isInteger(Number(count)) || Number(count) < 1 || !Number.isInteger(Number(bytes)) || Number(bytes) < 1)
             throw new Error('Use folder | file count | bytes, with positive whole numbers.');
         rules.push({ folder, files: Number(count), bytes: Number(bytes) });
     }

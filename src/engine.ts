@@ -34,8 +34,10 @@ export function snapshot(files: Entry[], now: number): Manifest {
     return { version: 1, savedAt: now, files: files.map(({ path, size, mtime }) => ({ path, size, mtime })).sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0) };
 }
 export function parseManifest(text: string): Manifest | null {
+    if (typeof text !== 'string')
+        return null;
     try {
-        const v = JSON.parse(text) as Partial<Manifest>;
+        const v = JSON.parse(text.replace(/^\uFEFF/, '')) as Partial<Manifest>;
         if (!v || v.version !== 1 || !Number.isFinite(v.savedAt) || !Array.isArray(v.files) || (v.held !== undefined && typeof v.held !== 'boolean'))
             return null;
         const paths = new Set<string>();
@@ -61,26 +63,45 @@ export function compare(before: Entry[], after: Entry[]): Report {
 }
 export function hasLoss(report: Report): boolean { return report.missing.length > 0 || report.empty.length > 0; }
 export function reachesThreshold(files: Entry[], threshold: Threshold): boolean {
-    return files.length > 0 && (files.length >= threshold.files || files.reduce((n, f) => n + f.size, 0) >= threshold.bytes);
+    if (files.length === 0)
+        return false;
+    const byFiles = Number.isFinite(threshold.files) && threshold.files > 0 && files.length >= threshold.files;
+    const totalBytes = files.reduce((n, f) => n + (Number.isFinite(f.size) && f.size > 0 ? f.size : 0), 0);
+    const byBytes = Number.isFinite(threshold.bytes) && threshold.bytes > 0 && totalBytes >= threshold.bytes;
+    return byFiles || byBytes;
+}
+function cleanPrefix(folder: string): string {
+    return typeof folder === 'string' ? folder.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '') : '';
 }
 export function shouldAlarm(report: Report, threshold: Threshold, rules: FolderRule[] = []): boolean {
-    return report.empty.length > 0 || reachesThreshold(report.missing, threshold) || rules.some((r) => reachesThreshold(report.missing.filter((f) => f.path.startsWith(r.folder + '/')), r));
+    return report.empty.length > 0 || reachesThreshold(report.missing, threshold) || rules.some((r) => {
+        const prefix = cleanPrefix(r.folder);
+        return prefix !== '' && reachesThreshold(report.missing.filter((f) => f.path.startsWith(prefix + '/')), r);
+    });
 }
 export function movePaths(files: Entry[], oldPath: string, newPath: string): Entry[] {
-    const inside = (path: string) => path === oldPath || path.startsWith(oldPath + '/');
-    const moved = files.filter((f) => inside(f.path)).map((f) => ({ ...f, path: newPath + f.path.slice(oldPath.length) }));
+    const from = cleanPrefix(oldPath);
+    const to = cleanPrefix(newPath);
+    if (!from || from === to)
+        return files.map((f) => ({ ...f })).sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+    const inside = (path: string) => path === from || path.startsWith(from + '/');
+    const moved = files.filter((f) => inside(f.path)).map((f) => ({ ...f, path: to + f.path.slice(from.length) }));
     // A moved entry replaces an old entry at the same path, so the manifest keeps unique paths.
     const taken = new Set(moved.map((f) => f.path));
     return [...files.filter((f) => !inside(f.path) && !taken.has(f.path)).map((f) => ({ ...f })), ...moved].sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
 }
 export function rolling(records: DeleteRecord[], now: number): DeleteRecord[] {
-    return records.filter((r) => r.at > now - WINDOW_MS && r.at <= now);
+    if (!Number.isFinite(now))
+        return [];
+    return records.filter((r) => Number.isFinite(r.at) && r.at > now - WINDOW_MS && r.at <= now);
 }
 export function deleteReport(records: DeleteRecord[]): Report {
     const files = [...new Map(records.map((r) => [r.path, { path: r.path, size: r.size, mtime: r.mtime }])).values()];
     return { missing: files, empty: [], added: [], changed: [], bytes: files.reduce((n, f) => n + f.size, 0) };
 }
 export function historyWithin(dates: number[], now: number): number[] {
+    if (!Number.isFinite(now))
+        return [];
     return dates.filter((d) => Number.isFinite(d) && d >= now - RETENTION_MS && d <= now).sort((a, b) => a - b);
 }
 export function historyKeep(dates: number[], now: number): number[] {
